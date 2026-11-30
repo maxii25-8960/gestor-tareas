@@ -25,8 +25,8 @@ jobs:
     name: Build y pruebas
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
@@ -36,7 +36,7 @@ jobs:
         run: mvn -B verify
 
       - name: Guardar el .jar para el despliegue
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: aplicacion
           path: target/gestor-tareas-*.jar
@@ -47,15 +47,15 @@ jobs:
     runs-on: ubuntu-latest
     environment: staging
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
           cache: maven
 
       - name: Obtener el .jar
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v5
         with:
           name: aplicacion
           path: target/
@@ -77,6 +77,7 @@ jobs:
             ESTABLE=$(curl -s http://localhost:8080/api/version)
             echo "Versión estable en el ambiente: $ESTABLE"
             echo "HAY_ESTABLE=true" >> "$GITHUB_ENV"
+            echo "ESTABLE_PREVIA=$ESTABLE" >> "$GITHUB_ENV"
           else
             echo "No existe versión estable previa (primer despliegue)."
             echo "HAY_ESTABLE=false" >> "$GITHUB_ENV"
@@ -87,14 +88,28 @@ jobs:
           docker rm -f staging || true
           docker run -d --name staging -p 8080:8080 "$IMAGEN:$VERSION"
           bash scripts/esperar-salud.sh
-          echo "Versión desplegada: $(curl -s http://localhost:8080/api/version)"
+          DESPLEGADA=$(curl -s http://localhost:8080/api/version)
+          SALUD=$(curl -s http://localhost:8080/actuator/health)
+          echo "Versión desplegada: $DESPLEGADA"
+          {
+            echo "### 🚀 Despliegue en ambiente de prueba (staging)"
+            echo "- Versión estable previa: ${ESTABLE_PREVIA:-ninguna}"
+            echo "- Versión desplegada: \`$DESPLEGADA\`"
+            echo "- Estado de salud: \`$SALUD\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Pruebas de aceptación (Selenium)
         run: mvn -B verify -Paceptacion -Dapp.url=http://localhost:8080
 
+      - name: Resumen de pruebas de aceptación
+        if: always()
+        run: |
+          echo "### Pruebas de aceptación (Selenium)" >> "$GITHUB_STEP_SUMMARY"
+          grep -h "Tests run" target/failsafe-reports/*.txt | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY" || echo "- Sin reportes" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Guardar reportes de aceptación
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: reportes-aceptacion
           path: target/failsafe-reports/
