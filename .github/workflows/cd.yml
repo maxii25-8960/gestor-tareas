@@ -25,8 +25,8 @@ jobs:
     name: Build y pruebas
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
@@ -36,7 +36,7 @@ jobs:
         run: mvn -B verify
 
       - name: Guardar el .jar para el despliegue
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: aplicacion
           path: target/gestor-tareas-*.jar
@@ -47,15 +47,15 @@ jobs:
     runs-on: ubuntu-latest
     environment: staging
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
           cache: maven
 
       - name: Obtener el .jar
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v5
         with:
           name: aplicacion
           path: target/
@@ -94,7 +94,7 @@ jobs:
 
       - name: Guardar reportes de aceptación
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: reportes-aceptacion
           path: target/failsafe-reports/
