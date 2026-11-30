@@ -1,0 +1,87 @@
+# Pipeline de Integración Continua (CI)
+# Compila el proyecto y ejecuta pruebas unitarias y de integración en cada cambio.
+name: CI
+
+on:
+  push:
+    branches: [main, develop, "feature/**", "release/**", "hotfix/**"]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Configurar Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Compilar
+        run: mvn -B compile
+
+  pruebas-unitarias:
+    name: Pruebas unitarias
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Ejecutar pruebas unitarias (Surefire)
+        run: mvn -B test
+
+      - name: Resumen de pruebas
+        if: always()
+        run: |
+          echo "### Pruebas unitarias" >> "$GITHUB_STEP_SUMMARY"
+          grep -h "Tests run" target/surefire-reports/*.txt | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Guardar reportes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reportes-unitarias
+          path: target/surefire-reports/
+
+  pruebas-integracion:
+    name: Pruebas de integración
+    needs: pruebas-unitarias
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Ejecutar pruebas de integración (Failsafe)
+        run: mvn -B verify -DskipUTs=true
+
+      - name: Resumen de pruebas
+        if: always()
+        run: |
+          echo "### Pruebas de integración" >> "$GITHUB_STEP_SUMMARY"
+          grep -h "Tests run" target/failsafe-reports/*.txt | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Guardar reportes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reportes-integracion
+          path: target/failsafe-reports/
