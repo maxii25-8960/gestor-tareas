@@ -1,0 +1,127 @@
+# Pipeline de despliegue (CD)
+# build + pruebas -> imagen Docker -> despliegue en ambiente de prueba (staging)
+# -> pruebas de aceptación con Selenium -> promoción a "estable" o ROLLBACK automático.
+name: CD
+
+on:
+  push:
+    branches: [main]
+  # Permite lanzarlo a mano desde la pestaña Actions (por ejemplo, sobre una rama
+  # con una versión defectuosa para demostrar el rollback).
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+# Solo un despliegue a la vez en el ambiente de prueba
+concurrency: despliegue-staging
+
+env:
+  IMAGEN: ghcr.io/${{ github.repository_owner }}/gestor-tareas
+
+jobs:
+  build-y-pruebas:
+    name: Build y pruebas
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Compilar, pruebas unitarias y de integración
+        run: mvn -B verify
+
+      - name: Guardar el .jar para el despliegue
+        uses: actions/upload-artifact@v4
+        with:
+          name: aplicacion
+          path: target/gestor-tareas-*.jar
+
+  desplegar-staging:
+    name: Despliegue en ambiente de prueba
+    needs: build-y-pruebas
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Obtener el .jar
+        uses: actions/download-artifact@v4
+        with:
+          name: aplicacion
+          path: target/
+
+      - name: Iniciar sesión en el registro de imágenes (GHCR)
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Construir imagen de la nueva versión
+        run: |
+          VERSION="${GITHUB_SHA::7}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          docker build --build-arg APP_VERSION="$VERSION" -t "$IMAGEN:$VERSION" .
+
+      - name: Levantar la versión estable actual
+        run: |
+          if docker pull "$IMAGEN:estable"; then
+            docker run -d --name staging -p 8080:8080 "$IMAGEN:estable"
+            bash scripts/esperar-salud.sh
+            ESTABLE=$(curl -s http://localhost:8080/api/version)
+            echo "Versión estable en el ambiente: $ESTABLE"
+            echo "HAY_ESTABLE=true" >> "$GITHUB_ENV"
+          else
+            echo "No existe versión estable previa (primer despliegue)."
+            echo "HAY_ESTABLE=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: Desplegar nueva versión
+        run: |
+          docker rm -f staging || true
+          docker run -d --name staging -p 8080:8080 "$IMAGEN:$VERSION"
+          bash scripts/esperar-salud.sh
+          echo "Versión desplegada: $(curl -s http://localhost:8080/api/version)"
+
+      - name: Pruebas de aceptación (Selenium)
+        run: mvn -B verify -Paceptacion -Dapp.url=http://localhost:8080
+
+      - name: Guardar reportes de aceptación
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reportes-aceptacion
+          path: target/failsafe-reports/
+
+      - name: Promover la versión a estable
+        if: success() && github.ref == 'refs/heads/main'
+        run: |
+          docker push "$IMAGEN:$VERSION"
+          docker tag "$IMAGEN:$VERSION" "$IMAGEN:estable"
+          docker push "$IMAGEN:estable"
+          echo "### ✅ Despliegue exitoso: versión $VERSION promovida a estable" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: ROLLBACK a la versión estable
+        if: failure() && env.HAY_ESTABLE == 'true'
+        run: |
+          echo "La nueva versión $VERSION falló. Restaurando la versión estable..."
+          docker rm -f staging || true
+          docker run -d --name staging -p 8080:8080 "$IMAGEN:estable"
+          bash scripts/esperar-salud.sh
+          ACTIVA=$(curl -s http://localhost:8080/api/version)
+          echo "Versión activa tras el rollback: $ACTIVA"
+          {
+            echo "### ⚠️ Rollback ejecutado"
+            echo "- Versión rechazada: $VERSION"
+            echo "- Versión activa tras el rollback: $ACTIVA"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Sin versión estable para rollback
+        if: failure() && env.HAY_ESTABLE != 'true'
+        run: echo "La versión falló y no existe una versión estable previa a la cual volver."
