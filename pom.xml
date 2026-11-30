@@ -14,7 +14,7 @@
 
     <groupId>cl.examen</groupId>
     <artifactId>gestor-tareas</artifactId>
-    <version>1.0.0</version>
+    <version>1.0.1</version>
     <name>Gestor de Tareas</name>
     <description>Aplicación web para el examen de Automatización de Pruebas</description>
 
