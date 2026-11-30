@@ -25,7 +25,7 @@
 
     <p id="error" class="error" th:if="${error}" th:text="${error}"></p>
 
-    <form class="nueva" method="post" th:action="@{/tareas}">
+    <form class="nueva" method="post" th:action="@{/tarea}">
         <input id="titulo" name="titulo" placeholder="Nueva tarea" autocomplete="off">
         <button id="agregar" type="submit">Agregar</button>
     </form>
